@@ -133,7 +133,9 @@ ol.guide{padding-left:20px;margin:6px 0}ol.guide li{margin:6px 0}
 <video id="playback" playsinline controls style="width:100%;border-radius:12px;background:#000"></video>
 <p class="hint" id="revInfo"></p>
 <button id="bSave">Save to Drive</button>
+<button id="bDetails" class="hidden">Save the details file</button>
 <button class="alt" id="bRetake">Retake</button>
+<p class="hint" id="shareWhy" role="status"></p>
 <div id="dlBox" class="hidden">
 <p class="hint">This browser can't open the share sheet. Download both files and upload them to the "LiftLab uploads" folder in Google Drive:</p>
 <a id="dlVid" class="hint" style="color:var(--ink)">Video</a> · <a id="dlJson" class="hint" style="color:var(--ink)">Details file</a>
@@ -265,23 +267,45 @@ function review(blob,type){
   const meta={schema:'liftlab-recording/1',file:`${base}.${ext}`,recorded_at:new Date().toISOString(),timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,
     lifter:{id:profile.id,name:profile.name,height_cm:profile.height_cm,bodyweight_kg:profile.bodyweight_kg},consent:profile.consent,
     lift:setup.lift,lift_label:setup.liftLabel,complex:setup.complex||null,weight:setup.weight,unit:setup.unit,plate_diameter_cm:setup.plate_cm,camera_angle:setup.angle,note:setup.note||null,
-    source,camera_tilt_deg:tiltDeg==null?null:Math.round(tiltDeg),device:navigator.userAgent,app_version:'0.1'};
+    source,camera_tilt_deg:tiltDeg==null?null:Math.round(tiltDeg),device:navigator.userAgent,app_version:'0.2'};
   clip={blob,type,base,ext,meta};
   $('playback').src=URL.createObjectURL(blob);
   $('revInfo').textContent=`${(blob.size/1e6).toFixed(1)} MB · ${setup.liftLabel}${setup.weight?` · ${setup.weight} ${setup.unit}`:' · no weight entered'}`;
-  $('dlBox').classList.add('hidden'); show('pReview');
+  $('dlBox').classList.add('hidden'); $('shareWhy').textContent=''; pendingDetails=null; $('bDetails').classList.add('hidden'); $('bSave').classList.remove('hidden'); show('pReview');
 }
 $('bRetake').onclick=()=>show('pGuide');
+// iPhones accept only some file types in the share sheet: the details file goes as plain text
+// (still named .json), and if the phone won't take both files at once they go in two steps.
+let pendingDetails=null;
+function files(){
+  const vtype=/^video\/(mp4|quicktime|webm)/.test(clip.type)?clip.type.split(';')[0]:'video/mp4';
+  const vid=new File([clip.blob],`${clip.base}.${clip.ext}`,{type:vtype});
+  const js=new File([JSON.stringify(clip.meta,null,1)],`${clip.base}.json`,{type:'text/plain'});
+  return {vid,js};
+}
+function can(d){ try{ return !!(navigator.canShare&&navigator.canShare(d)) }catch(e){ return false } }
 $('bSave').onclick=async()=>{
-  const vid=new File([clip.blob],`${clip.base}.${clip.ext}`,{type:clip.type});
-  const js=new File([JSON.stringify(clip.meta,null,1)],`${clip.base}.json`,{type:'application/json'});
-  const data={files:[vid,js],title:clip.base};
+  const {vid,js}=files();
+  const both={files:[vid,js],title:clip.base}, one={files:[vid],title:clip.base};
+  let how='';
   try{
-    if(navigator.canShare&&navigator.canShare(data)){ await navigator.share(data); done(); return }
-  }catch(e){ if(e.name==='AbortError')return }
-  // fallback: downloads
+    if(can(both)){ how='both'; await navigator.share(both); done(); return }
+    if(can(one)){ how='video'; await navigator.share(one); pendingDetails=js; step2(); return }
+  }catch(e){
+    if(e.name==='AbortError')return;
+    $('shareWhy').textContent=`Share failed (${how}): ${e.name}`;
+  }
+  if(!$('shareWhy').textContent)$('shareWhy').textContent=`Phone check: share ${'share' in navigator?'yes':'no'}, files ${can(one)?'yes':'no'}, video type ${vid.type}, ${(vid.size/1e6).toFixed(0)} MB, ${navigator.userAgent.match(/(CriOS|FxiOS|EdgiOS|Version)\/[\d.]+|Chrome\/[\d.]+/)?.[0]||''}`;
   for(const [a,f] of [['dlVid',vid],['dlJson',js]]){ $(a).href=URL.createObjectURL(f); $(a).download=f.name }
   $('dlBox').classList.remove('hidden');
+};
+function step2(){ $('bSave').classList.add('hidden'); $('bDetails').classList.remove('hidden'); $('revInfo').textContent='Video saved. Now save the details file to the same Drive folder.' }
+$('bDetails').onclick=async()=>{
+  const d={files:[pendingDetails],title:pendingDetails.name};
+  try{
+    if(can(d)){ await navigator.share(d); $('bDetails').classList.add('hidden'); $('bSave').classList.remove('hidden'); done(); return }
+    await navigator.share({title:pendingDetails.name,text:await pendingDetails.text()}); $('bDetails').classList.add('hidden'); $('bSave').classList.remove('hidden'); done();
+  }catch(e){ if(e.name!=='AbortError')$('shareWhy').textContent='Details share failed: '+e.name }
 };
 function done(){ const h=store.get('ll_hist',[]); h.push({when:new Date().toLocaleString(),liftLabel:setup.liftLabel,weight:setup.weight,unit:setup.unit}); store.set('ll_hist',h.slice(-50)); show('pDone') }
 $('bAgain').onclick=()=>{loadSetup();show('pSetup')};
