@@ -140,6 +140,10 @@ ol.guide{padding-left:20px;margin:6px 0}ol.guide li{margin:6px 0}
 <button id="bDetails" class="hidden">Save the details file</button>
 <button class="alt" id="bRetake">Retake</button>
 <p class="hint" id="shareWhy" role="status"></p>
+<div id="deskBox" class="hidden">
+<p class="hint">Both files are in your Downloads folder. Move them into the <b>LiftLab uploads</b> folder: drag them into it in Google Drive in the browser, or into the Google Drive folder on this computer if Drive for desktop is installed.</p>
+<a class="alt" id="bOpenDrive" href="https://drive.google.com/drive/search?q=LiftLab%20uploads" target="_blank" rel="noopener" style="display:block;text-align:center;padding:14px;border-radius:12px;text-decoration:none;color:var(--ink)">Open Google Drive</a>
+</div>
 <div id="dlBox" class="hidden">
 <p class="hint">This browser can't open the share sheet. Download both files and upload them to the "LiftLab uploads" folder in Google Drive:</p>
 <a id="dlVid" class="hint" style="color:var(--ink)">Video</a> · <a id="dlJson" class="hint" style="color:var(--ink)">Details file</a>
@@ -273,11 +277,11 @@ function review(blob,type){
   const meta={schema:'liftlab-recording/1',file:`${base}.${ext}`,recorded_at:new Date().toISOString(),timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,
     lifter:{id:profile.id,name:profile.name,height_cm:profile.height_cm,bodyweight_kg:profile.bodyweight_kg},consent:profile.consent,
     lift:setup.lift,lift_label:setup.liftLabel,complex:setup.complex||null,weight:setup.weight,unit:setup.unit,plate_diameter_cm:setup.plate_cm,camera_angle:setup.angle,note:setup.note||null,
-    source,camera_tilt_deg:tiltDeg==null?null:Math.round(tiltDeg),framing:source==='guided camera'?(window.llFraming||null):null,device:navigator.userAgent,app_version:'0.5'};
+    source,camera_tilt_deg:tiltDeg==null?null:Math.round(tiltDeg),framing:source==='guided camera'?(window.llFraming||null):null,device:navigator.userAgent,app_version:'0.6'};
   clip={blob,type,base,ext,meta};
   $('playback').src=URL.createObjectURL(blob);
   $('revInfo').textContent=`${(blob.size/1e6).toFixed(1)} MB · ${setup.liftLabel}${setup.weight?` · ${setup.weight} ${setup.unit}`:' · no weight entered'}`;
-  $('dlBox').classList.add('hidden'); $('shareWhy').textContent=''; pendingDetails=null; $('bDetails').classList.add('hidden'); $('bSave').classList.remove('hidden'); show('pReview');
+  $('dlBox').classList.add('hidden'); $('deskBox').classList.add('hidden'); $('shareWhy').textContent=''; pendingDetails=null; $('bDetails').classList.add('hidden'); $('bSave').classList.remove('hidden'); show('pReview');
 }
 $('bRetake').onclick=()=>show('pGuide');
 // iPhones accept only some file types in the share sheet: the details file goes as plain text
@@ -310,7 +314,18 @@ async function shrink(blob){
   const type=r.mimeType||mime||'video/webm';
   return {blob:new Blob(parts,{type}),type};
 }
+// On a computer the share sheet has no Drive option (macOS offers AirDrop, Messages…), so download both files instead.
+const DESKTOP=!(navigator.userAgentData?.mobile ?? /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)) && !(navigator.maxTouchPoints>1&&/Macintosh/.test(navigator.userAgent));
+if(DESKTOP)$('bSave').textContent='Download both files for Drive';
+function saveDesktop(){
+  const {vid,js}=files();
+  [vid,js].forEach((f,i)=>setTimeout(()=>{ const a=document.createElement('a'); a.href=URL.createObjectURL(f); a.download=f.name; document.body.appendChild(a); a.click(); a.remove() },i*600));
+  $('deskBox').classList.remove('hidden'); $('bSave').classList.add('hidden');
+  $('revInfo').textContent=`Downloaded ${vid.name} and ${js.name}. If Chrome asks, allow it to download multiple files.`;
+  const h=store.get('ll_hist',[]); h.push({when:new Date().toLocaleString(),liftLabel:setup.liftLabel,weight:setup.weight,unit:setup.unit}); store.set('ll_hist',h.slice(-50));
+}
 $('bSave').onclick=async()=>{
+  if(DESKTOP){ saveDesktop(); return }
   if(clip.blob.size>MAX_SHARE&&window.MediaRecorder&&HTMLCanvasElement.prototype.captureStream){
     $('bSave').disabled=true;
     try{
