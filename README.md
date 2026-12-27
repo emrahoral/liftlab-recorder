@@ -12,7 +12,7 @@ Files: `index.html` (the whole app), `manifest.webmanifest` + icons (add to home
 Hosted with GitHub Pages from the `main` branch.
 
 ## Live framing checks (v0.5)
-The guided camera runs a small body tracker on the phone (MediaPipe Pose Landmarker lite, `models/pose_landmarker_lite.task`; nothing is uploaded) and checks, about 12 times a second:
+The guided camera runs a small body tracker on the phone (MediaPipe Pose Landmarker full on the CPU, `models/pose_landmarker_full.task`, smoothed with a One Euro filter; nothing is uploaded) and checks, about 12 times a second:
 - the whole body is inside the box, with room above the head for the bar overhead
 - distance (lifter about half to three quarters of the box height)
 - feet on the green floor line

@@ -8,15 +8,37 @@ const BOX = { x0: 0.1, x1: 0.9, y0: 10 / 160, y1: 150 / 160, floor: 136 / 160 };
 const TARGET = { side: 0, '45': 45, front: 90 };                                    // camera angle from setup, degrees off side-on
 const EDGES = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28], [27, 31], [28, 32]];
 
+// One Euro filter: smooths jitter when still, follows quickly when moving
+class OneEuro { constructor(minCut = 0.6, beta = 4, dCut = 1) { Object.assign(this, { minCut, beta, dCut, x: null, dx: 0, t: 0 }) }
+  a(c, dt) { const r = 2 * Math.PI * c * dt; return r / (r + 1) }
+  f(v, t) { if (this.x === null) { this.x = v; this.t = t; return v } const dt = Math.max(1e-3, t - this.t); this.t = t;
+    const d = (v - this.x) / dt; this.dx += this.a(this.dCut, dt) * (d - this.dx);
+    const c = this.minCut + this.beta * Math.abs(this.dx); this.x += this.a(c, dt) * (v - this.x); return this.x } }
+let filt = null, votes = {};
+function smooth(L, t) {
+  if (!filt) filt = L.map(() => ({ x: new OneEuro(), y: new OneEuro(), z: new OneEuro(), v: null }));
+  return L.map((p, i) => { const F = filt[i]; F.v = F.v == null ? p.v : F.v + 0.3 * (p.v - F.v);
+    return { x: F.x.f(p.x, t), y: F.y.f(p.y, t), z: F.z.f(p.z, t), v: F.v } });
+}
+// a check only flips after it has held its new state for most of the last ~0.8 s
+function steady(checks) {
+  return checks.map(c => { const v = votes[c.key] || (votes[c.key] = { hist: [], ok: c.ok, msg: c.msg });
+    v.hist.push(c.ok); if (v.hist.length > 10) v.hist.shift();
+    const share = v.hist.filter(Boolean).length / v.hist.length;
+    if (v.ok && share < 0.3) v.ok = false; else if (!v.ok && share > 0.7) v.ok = true;
+    if (c.ok === v.ok) v.msg = c.msg;
+    return { ...c, ok: v.ok, msg: v.msg } });
+}
+let lost = 0;
 let pose = null, loading = null, running = false, last = -1, greenSince = 0, autoFired = false, hist = [];
 
 async function load() {
   if (pose) return pose;
   if (!loading) loading = (async () => {
     const files = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
-    const opts = d => ({ baseOptions: { modelAssetPath: 'models/pose_landmarker_lite.task', delegate: d }, runningMode: 'VIDEO', numPoses: 1,
-      minPoseDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
-    try { pose = await PoseLandmarker.createFromOptions(files, opts('GPU')) } catch (e) { pose = await PoseLandmarker.createFromOptions(files, opts('CPU')) }
+    const opts = d => ({ baseOptions: { modelAssetPath: 'models/pose_landmarker_full.task', delegate: d }, runningMode: 'VIDEO', numPoses: 1,
+      minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.6 });
+    try { pose = await PoseLandmarker.createFromOptions(files, opts('CPU')) } catch (e) { pose = await PoseLandmarker.createFromOptions(files, opts('GPU')) }
     return pose;
   })();
   return loading;
@@ -63,7 +85,7 @@ function assess(L, angleWanted) {
   // camera swings toward the front, the more they spread. Typical shoulder width is ~0.78 of torso length, hips ~0.6.
   const sSpread = Math.abs(L[11].x - L[12].x) / (0.78 * torso), hSpread = Math.abs(L[23].x - L[24].x) / (0.6 * torso);
   const ang = Math.asin(Math.min(1, (sSpread + hSpread) / 2)) * 180 / Math.PI;
-  hist.push(ang); if (hist.length > 15) hist.shift();
+  hist.push(ang); if (hist.length > 25) hist.shift();
   const a = med(hist), want = angleWanted, off = a - want, aOk = Math.abs(off) < 12;
   // which way to move: the lifter faces the side the nose is on; the shoulder nearer the camera has the smaller z
   const facing = Math.sign(L[0].x - (L[7].x + L[8].x) / 2) || 1;
@@ -100,18 +122,22 @@ function loop() {
   const video = $('live'), canvas = $('skel');
   if (video.readyState >= 2 && video.currentTime !== last && pose) {
     last = video.currentTime;
-    const W = canvas.width = canvas.clientWidth * devicePixelRatio, H = canvas.height = canvas.clientHeight * devicePixelRatio;
+    const W = Math.round(canvas.clientWidth * devicePixelRatio), H = Math.round(canvas.clientHeight * devicePixelRatio);
+    if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H }
     const ctx = canvas.getContext('2d');
     const res = pose.detectForVideo(video, performance.now());
     const raw = res.landmarks && res.landmarks[0];
-    if (!raw) {
-      draw(ctx, W, H, null); hist = []; greenSince = 0;
+    if (!raw && ++lost < 8) { /* brief dropout: keep the last state */ }
+    else if (!raw) {
+      draw(ctx, W, H, null); hist = []; greenSince = 0; filt = null; votes = {};
       $('tip').innerHTML = '<div class="no">• No lifter found yet: stand in the box, side-on to the phone</div>';
       window.llFraming = { ok: false, checks: [] };
     } else {
-      const m = mapper(video), L = raw.map(m);
+      lost = 0;
+      const m = mapper(video), R = raw.map(m), L = smooth(R, performance.now() / 1000);
+      window.llLast = { raw: R, smooth: L };
       const angleWanted = TARGET[(JSON.parse(localStorage.getItem('ll_setup') || '{}').angle) || 'side'] ?? 0;
-      const checks = assess(L, angleWanted);
+      const checks = steady(assess(L, angleWanted));
       const tiltOk = window.llTiltOk !== false;                   // true or unknown counts as fine
       const allOk = checks.every(c => c.ok) && tiltOk;
       draw(ctx, W, H, L, allOk); render(checks, tiltOk);
@@ -127,7 +153,7 @@ function loop() {
 }
 
 addEventListener('ll-cam-open', async () => {
-  running = true; autoFired = false; greenSince = 0; hist = []; last = -1;
+  running = true; autoFired = false; greenSince = 0; hist = []; last = -1; filt = null; votes = {}; lost = 0;
   $('tip').innerHTML = '<div class="no">• Loading the body tracker…</div>';
   try { await load() } catch (e) { running = false; $('tip').textContent = 'Live checks unavailable on this phone. Fit the lifter and both plates inside the dashed box. Floor on the green line.'; return }
   if (running) loop();
