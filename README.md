@@ -10,3 +10,13 @@ phone (localStorage) between sessions.
 
 Files: `index.html` (the whole app), `manifest.webmanifest` + icons (add to home screen), `sw.js` (offline shell).
 Hosted with GitHub Pages from the `main` branch.
+
+## Live framing checks (v0.5)
+The guided camera runs a small body tracker on the phone (MediaPipe Pose Landmarker lite, `models/pose_landmarker_lite.task`; nothing is uploaded) and checks, about 12 times a second:
+- the whole body is inside the box, with room above the head for the bar overhead
+- distance (lifter about half to three quarters of the box height)
+- feet on the green floor line
+- camera angle versus the position chosen in setup (side-on, 45° or front), estimated from how far the two shoulders and hips spread apart, with a hint on which way to move the phone
+- phone level (tilt sensor)
+
+When every check stays green for 1.5 s the countdown can start by itself. The angle and the check results go into the details file under `framing`. Plates are not detected live; the full analysis does that.
