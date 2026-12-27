@@ -267,7 +267,7 @@ function review(blob,type){
   const meta={schema:'liftlab-recording/1',file:`${base}.${ext}`,recorded_at:new Date().toISOString(),timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,
     lifter:{id:profile.id,name:profile.name,height_cm:profile.height_cm,bodyweight_kg:profile.bodyweight_kg},consent:profile.consent,
     lift:setup.lift,lift_label:setup.liftLabel,complex:setup.complex||null,weight:setup.weight,unit:setup.unit,plate_diameter_cm:setup.plate_cm,camera_angle:setup.angle,note:setup.note||null,
-    source,camera_tilt_deg:tiltDeg==null?null:Math.round(tiltDeg),device:navigator.userAgent,app_version:'0.3'};
+    source,camera_tilt_deg:tiltDeg==null?null:Math.round(tiltDeg),device:navigator.userAgent,app_version:'0.4'};
   clip={blob,type,base,ext,meta};
   $('playback').src=URL.createObjectURL(blob);
   $('revInfo').textContent=`${(blob.size/1e6).toFixed(1)} MB · ${setup.liftLabel}${setup.weight?` · ${setup.weight} ${setup.unit}`:' · no weight entered'}`;
@@ -284,7 +284,37 @@ function files(){
   return {vid,js};
 }
 function can(d){ try{ return !!(navigator.canShare&&navigator.canShare(d)) }catch(e){ return false } }
+// Chrome on Android refuses to share large files (about 50 MB). Bigger videos (4K from the camera app)
+// are re-encoded on the phone to 1080p at their own frame rate before sharing.
+const MAX_SHARE=45e6;
+async function shrink(blob){
+  const v=document.createElement('video'); v.muted=true; v.playsInline=true; v.src=URL.createObjectURL(blob);
+  await new Promise((ok,bad)=>{v.onloadedmetadata=ok;v.onerror=()=>bad(new Error('cannot read video'))});
+  const sc=Math.min(1,1080/Math.min(v.videoWidth,v.videoHeight));
+  const c=document.createElement('canvas'); c.width=Math.round(v.videoWidth*sc/2)*2; c.height=Math.round(v.videoHeight*sc/2)*2;
+  const g=c.getContext('2d');
+  const mime=pickMime(), out=c.captureStream(60), parts=[];
+  const r=new MediaRecorder(out,mime?{mimeType:mime,videoBitsPerSecond:14e6}:{videoBitsPerSecond:14e6});
+  r.ondataavailable=e=>e.data.size&&parts.push(e.data);
+  const stopped=new Promise(ok=>r.onstop=ok);
+  const draw=()=>{ g.drawImage(v,0,0,c.width,c.height); $('revInfo').textContent=`Making the video smaller for sharing… ${Math.round(100*v.currentTime/(v.duration||1))}%`;
+    if(!v.ended)(v.requestVideoFrameCallback?v.requestVideoFrameCallback(draw):requestAnimationFrame(draw)) };
+  r.start(1000); await v.play(); draw();
+  await new Promise(ok=>v.onended=ok); r.stop(); await stopped;
+  const type=r.mimeType||mime||'video/webm';
+  return {blob:new Blob(parts,{type}),type};
+}
 $('bSave').onclick=async()=>{
+  if(clip.blob.size>MAX_SHARE&&window.MediaRecorder&&HTMLCanvasElement.prototype.captureStream){
+    $('bSave').disabled=true;
+    try{
+      const s=await shrink(clip.blob);
+      clip.blob=s.blob; clip.type=s.type; clip.ext=s.type.includes('webm')?'webm':'mp4'; clip.meta.file=`${clip.base}.${clip.ext}`; clip.meta.reencoded_for_sharing=true;
+      $('revInfo').textContent=`${(clip.blob.size/1e6).toFixed(1)} MB, ready. Tap Save to Drive.`;
+    }catch(e){ $('shareWhy').textContent='Could not shrink the video: '+e.message }
+    $('bSave').disabled=false;
+    return; // a new tap is needed: the browser only opens the share sheet straight after a tap
+  }
   const {vid,js}=files();
   const both={files:[vid,js],title:clip.base}, one={files:[vid],title:clip.base};
   let how='';
