@@ -267,7 +267,7 @@ function review(blob,type){
   const meta={schema:'liftlab-recording/1',file:`${base}.${ext}`,recorded_at:new Date().toISOString(),timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,
     lifter:{id:profile.id,name:profile.name,height_cm:profile.height_cm,bodyweight_kg:profile.bodyweight_kg},consent:profile.consent,
     lift:setup.lift,lift_label:setup.liftLabel,complex:setup.complex||null,weight:setup.weight,unit:setup.unit,plate_diameter_cm:setup.plate_cm,camera_angle:setup.angle,note:setup.note||null,
-    source,camera_tilt_deg:tiltDeg==null?null:Math.round(tiltDeg),device:navigator.userAgent,app_version:'0.2'};
+    source,camera_tilt_deg:tiltDeg==null?null:Math.round(tiltDeg),device:navigator.userAgent,app_version:'0.3'};
   clip={blob,type,base,ext,meta};
   $('playback').src=URL.createObjectURL(blob);
   $('revInfo').textContent=`${(blob.size/1e6).toFixed(1)} MB · ${setup.liftLabel}${setup.weight?` · ${setup.weight} ${setup.unit}`:' · no weight entered'}`;
@@ -280,7 +280,7 @@ let pendingDetails=null;
 function files(){
   const vtype=/^video\/(mp4|quicktime|webm)/.test(clip.type)?clip.type.split(';')[0]:'video/mp4';
   const vid=new File([clip.blob],`${clip.base}.${clip.ext}`,{type:vtype});
-  const js=new File([JSON.stringify(clip.meta,null,1)],`${clip.base}.json`,{type:'text/plain'});
+  const js=new File([JSON.stringify(clip.meta,null,1)],`${clip.base}.txt`,{type:'text/plain'}); // Chrome on Android refuses .json names
   return {vid,js};
 }
 function can(d){ try{ return !!(navigator.canShare&&navigator.canShare(d)) }catch(e){ return false } }
