@@ -6,7 +6,8 @@
 //  2. Start: the phone speaks, watches for the lifter with the body tracker and says what to fix.
 //  3. When the lifter is at the bar and fully in frame: beep, recording starts, "Ready. 3, 2, 1, lift."
 //  4. It stops by itself once the lifter has left the picture (or after 3 minutes).
-import { load } from './framing.js';
+import { load, detect, stats } from './framing.js';
+import { detectPlates, pickBar, loadPlates } from './plates.js';
 
 const $ = id => document.getElementById(id);
 const TARGET = { side: 0, '45': 45, front: 90 };
@@ -65,7 +66,7 @@ function drawOverlay() {
 const shaped = () => ({ cx: plate.cx, cy: plate.cy, rx: plate.rx * $('fPW').value / 100, ry: plate.ry * $('fPH').value / 100 });
 
 // ---------- find the plate rim around the tap ----------
-function fitPlate(px, py) {
+function fitPlate(px, py, rHint) {
   const v = $('slive'), W = 480, H = Math.round(W * v.videoHeight / v.videoWidth), s = v.videoWidth / W;
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(v, 0, 0, W, H);
@@ -73,11 +74,12 @@ function fitPlate(px, py) {
     x = Math.max(0, Math.min(W - 1, x | 0)); y = Math.max(0, Math.min(H - 1, y | 0)); const i = (y * W + x) * 4;
     return 0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2];
   };
-  const cx = px / s, cy = py / s, rmax = 0.3 * Math.min(W, H), rmin = 0.025 * Math.min(W, H);
+  const cx = px / s, cy = py / s;
+  const rmax = rHint ? 1.25 * rHint / s : 0.3 * Math.min(W, H), rmin = rHint ? 0.75 * rHint / s : 0.025 * Math.min(W, H);
   const rays = [];
   for (let a = 0; a < 360; a += 6) {
     const ca = Math.cos(a * Math.PI / 180), sa = Math.sin(a * Math.PI / 180), prof = [];
-    for (let r = 2; r < rmax; r++) prof.push(Math.abs(I(cx + ca * (r + 2), cy + sa * (r + 2)) - I(cx + ca * (r - 2), cy + sa * (r - 2))));
+    for (let r = 2; r < rmax + 4; r++) prof.push(Math.abs(I(cx + ca * (r + 2), cy + sa * (r + 2)) - I(cx + ca * (r - 2), cy + sa * (r - 2))));
     const mx = Math.max(...prof); if (mx < 10) continue;
     const edges = [];
     for (let i = 1; i < prof.length - 1; i++) if (prof[i] > 0.3 * mx && prof[i] >= prof[i - 1] && prof[i] >= prof[i + 1] && i + 2 >= rmin) edges.push([i + 2, prof[i] / mx]);
@@ -96,7 +98,7 @@ function fitPlate(px, py) {
     sc *= 1 + 0.15 * ry / rmax;                         // slight preference for the outer edge
     if (sc > bestS) { bestS = sc; best = { rx, ry } }
   }
-  if (!best || bestS < 0.25 * rays.length) return { cx: px, cy: py, rx: 0.07 * v.videoHeight, ry: 0.07 * v.videoHeight, guessed: true };
+  if (!best || bestS < 0.25 * rays.length) { const r0 = rHint || 0.07 * v.videoHeight; return { cx: px, cy: py, rx: r0, ry: r0, guessed: !rHint } }
   return { cx: px, cy: py, rx: best.rx * s, ry: best.ry * s };
 }
 
@@ -116,10 +118,10 @@ function check() {
     const dot = Math.abs(D[0] * C[0] + D[1] * C[1] + D[2] * C[2]) / (Math.hypot(...D) * Math.hypot(...C));
     ang = Math.acos(Math.min(1, dot)) * 180 / Math.PI; dc = Math.hypot(...C);
   } else {
-    // near plate only: its shape gives the angle (good when it's near the middle of the picture);
-    // the lifter stands about 70 cm further away than the near plate
-    const off = Math.atan2(Math.abs(p.cx - cx0), f) * 180 / Math.PI;
-    ang = Math.max(0, Math.acos(Math.min(1, p.rx / p.ry)) * 180 / Math.PI - (Math.abs(p.cx - cx0) > 0.25 * W ? off : 0));
+    // near plate only. If the far plate is hidden behind it, the camera is looking along the bar (side-on);
+    // the plate's own shape only says much once it is clearly oval (an almost-round plate could be 0-25°)
+    const q = p.rx / p.ry;
+    ang = q > 0.88 ? 0 : Math.acos(q) * 180 / Math.PI;
     dc = dn + 70 * Math.cos(ang * Math.PI / 180);
   }
   const pxcm = f / dc;                                  // scale where the lifter stands
@@ -149,7 +151,7 @@ function onOrient(e) {
   if (e.beta == null) return;
   const portrait = innerHeight >= innerWidth, t = portrait ? Math.abs(90 - Math.abs(e.beta)) : Math.abs(90 - Math.abs(e.gamma));
   const roll = portrait ? Math.abs(e.gamma) : Math.abs(e.beta);
-  tilt = { ok: t < 8 && roll < 6, deg: Math.round(Math.max(t, roll)) };
+  tilt = { ok: t < 12 && roll < 5, deg: Math.round(Math.max(t, roll)) };
   $('sTilt').textContent = tilt.ok ? '✓ Phone level' : `Tilt the phone level (${tilt.deg}° off)`;
   $('sTilt').style.color = tilt.ok ? 'var(--ok)' : 'var(--warn)';
 }
@@ -176,7 +178,7 @@ function loop() {
   const v = $('slive'), now = performance.now();
   if (pose && v.readyState >= 2 && v.currentTime !== lastT) {
     lastT = v.currentTime;
-    const res = pose.detectForVideo(v, now), L = res.landmarks && res.landmarks[0], seen = L ? lifter(L) : null;
+    const L = detect(v, now), seen = L ? lifter(L) : null;
     if (state === 'armed') {
       if (!seen) { seenSince = 0; probKey = '' }
       else {
@@ -194,13 +196,22 @@ function loop() {
       if ((t > 6 && missingSince && now - missingSince > 4000) || t >= MAX_SEC) stop();
     }
   }
+  $('sInfo').textContent = `Body tracker: ${stats.fps} checks a second${stats.err ? ' · error: ' + stats.err : ''}`;
   setTimeout(() => { raf = requestAnimationFrame(loop) }, state === 'recording' ? 220 : 120);  // lighter while recording
 }
 
 function ready(forced) {
   state = 'recording'; begin(); beep(1047, 160, 2);
   window.llFraming = { mode: 'solo', ok: !forced, ...(fit ? { camera_angle_deg: fit.angle, distance_m: fit.distance_m, body_height_of_frame: fit.body_height_of_frame, plate: fit.plate, far_plate: fit.far_plate, setup_problems: fit.msgs } : {}), checked_at: new Date().toISOString() };
-  setTimeout(() => say('Ready. 3. 2. 1. Lift.'), 500);
+  // countdown in whole seconds: a beep and the number on each second, on screen in big type too
+  const show = t => { const el = $('scount'); el.textContent = t; el.style.display = t ? 'grid' : 'none' };
+  say('Ready.');
+  const t0 = performance.now() + 1000;
+  [['3', 880], ['2', 880], ['1', 880], ['LIFT', 1320]].forEach(([n, fq], i) => setTimeout(() => {
+    beep(fq, n === 'LIFT' ? 420 : 160); show(n);
+    try { const u = new SpeechSynthesisUtterance(n === 'LIFT' ? 'Lift!' : n); u.rate = 1.2; speechSynthesis.speak(u) } catch (e) {}
+  }, t0 - performance.now() + i * 1000));
+  setTimeout(() => show(''), t0 - performance.now() + 4200);
 }
 
 function pickMime() { for (const m of ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm']) if (window.MediaRecorder && MediaRecorder.isTypeSupported(m)) return m; return '' }
@@ -218,11 +229,34 @@ function close() {
   if (stream) stream.getTracks().forEach(t => t.stop()); stream = null;
 }
 
+// ---------- find the bar by itself while the phone is being set up ----------
+let manual = false, looking = false;
+async function autoPlates() {
+  if (state !== 'setup' || !stream || manual) return;
+  const v = $('slive');
+  if (v.readyState >= 2 && !looking) {
+    looking = true;
+    try {
+      const bar = pickBar(await detectPlates(v), v.videoHeight);
+      if (state === 'setup' && !manual) {
+        if (bar) {
+          const el = q => ({ cx: q.cx, cy: q.cy, rx: Math.min(q.box[2] - q.box[0], q.box[3] - q.box[1]) / 2, ry: (q.box[3] - q.box[1]) / 2 });
+          plate = el(bar.near); far = bar.far ? el(bar.far) : null;   // the box's width/height is the plate's shape
+          $('fPW').value = 100; $('fPH').value = 100; showCheck(false); $('bSoloGo').disabled = false;
+          $('sTip').textContent += ' (Wrong plate? Tap the plate nearest the phone.)';
+        } else if (!plate) $('sTip').textContent = 'Looking for the bar… make sure the plate nearest the phone is in the picture. You can also tap it.';
+      }
+    } catch (e) { if (!plate) $('sTip').textContent = 'Tap the centre of the plate nearest the phone.' }
+    looking = false;
+  }
+  setTimeout(autoPlates, 1500);
+}
+
 // ---------- wiring ----------
 $('bSolo').onclick = async () => {
   window.llShow('pSolo'); plate = null; far = null; askFar = false; fit = null; $('bSkipFar').style.display = 'none'; state = 'setup'; $('plateAdj').classList.add('hidden');
   $('bSoloGo').disabled = true; $('bSoloNow').style.display = 'none'; $('bSoloNow').textContent = 'Start recording now';
-  $('sTip').textContent = cfg().angle === 'front' ? 'Load the bar and frame it. Filming from the front: tap Start when ready.' : 'Load the bar, then tap the centre of the plate nearest the phone.';
+  $('sTip').textContent = cfg().angle === 'front' ? 'Load the bar and frame it. Filming from the front: tap Start when ready.' : 'Load the bar and point the phone at it. Looking for the plates…';
   if (cfg().angle === 'front') $('bSoloGo').disabled = false;
   try { if (typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) await DeviceOrientationEvent.requestPermission() } catch (e) {}
   addEventListener('deviceorientation', onOrient);
@@ -232,11 +266,13 @@ $('bSolo').onclick = async () => {
   const s = stream.getVideoTracks()[0].getSettings();
   $('scam').classList.toggle('land', (s.width || 0) > (s.height || 0) && innerWidth > innerHeight);
   load().then(p => { pose = p }).catch(() => {});
+  manual = false; loadPlates().then(autoPlates).catch(() => { $('sTip').textContent = 'Tap the centre of the plate nearest the phone.' });
 };
 $('sovl').addEventListener('click', e => {
   if (state !== 'setup' || !stream) return;
   const r = $('sovl').getBoundingClientRect(), p = toVideo(e.clientX - r.left, e.clientY - r.top), v = $('slive');
   if (p.x < 0 || p.y < 0 || p.x > v.videoWidth || p.y > v.videoHeight) return;
+  manual = true;
   if (!plate || !askFar) { plate = fitPlate(p.x, p.y); far = null; askFar = true; $('fPW').value = 100; $('fPH').value = 100; $('bSkipFar').style.display = 'block' }
   else { far = fitPlate(p.x, p.y); askFar = false; $('bSkipFar').style.display = 'none' }
   $('plateAdj').classList.remove('hidden'); showCheck(false);

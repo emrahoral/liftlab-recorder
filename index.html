@@ -142,6 +142,7 @@ ol.guide{padding-left:20px;margin:6px 0}ol.guide li{margin:6px 0}
 <div id="scam"><video id="slive" playsinline muted autoplay></video><canvas id="sovl"></canvas>
 <div class="badge" id="sTilt" style="top:10px;right:auto;font-size:13px;padding:5px 8px">Checking the phone is level…</div>
 <div class="badge" id="sRec" style="top:10px;right:10px;left:auto;background:var(--red);display:none">● REC 0:00</div>
+<div id="scount" style="position:absolute;inset:0;display:none;place-items:center;font:700 140px 'Barlow Condensed';color:#fff;text-shadow:0 4px 30px #000"></div>
 <div class="badge" id="sTip" style="bottom:10px">Load the bar, then tap the centre of the plate nearest the phone.</div></div>
 <div id="plateAdj" class="hidden">
 <label for="fPW">Circle width</label><input id="fPW" type="range" min="50" max="150" value="100">
@@ -301,7 +302,7 @@ function review(blob,type){
   const meta={schema:'liftlab-recording/1',file:`${base}.${ext}`,recorded_at:new Date().toISOString(),timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,
     lifter:{id:profile.id,name:profile.name,height_cm:profile.height_cm,bodyweight_kg:profile.bodyweight_kg},consent:profile.consent,
     lift:setup.lift,lift_label:setup.liftLabel,complex:setup.complex||null,weight:setup.weight,unit:setup.unit,plate_diameter_cm:setup.plate_cm,camera_angle:setup.angle,note:setup.note||null,
-    source,camera_tilt_deg:source==='guided camera'&&tiltDeg!=null?Math.round(tiltDeg):null,framing:['guided camera','solo camera'].includes(source)?(window.llFraming||null):null,device:navigator.userAgent,app_version:'0.7'};
+    source,camera_tilt_deg:source==='guided camera'&&tiltDeg!=null?Math.round(tiltDeg):null,framing:['guided camera','solo camera'].includes(source)?(window.llFraming||null):null,device:navigator.userAgent,app_version:'0.8'};
   clip={blob,type,base,ext,meta};
   $('playback').src=URL.createObjectURL(blob);
   $('revInfo').textContent=`${(blob.size/1e6).toFixed(1)} MB · ${setup.liftLabel}${setup.weight?` · ${setup.weight} ${setup.unit}`:' · no weight entered'}`;

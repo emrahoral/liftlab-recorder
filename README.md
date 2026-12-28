@@ -31,3 +31,12 @@ For lifters on their own; the screen faces away during the lift, so everything i
 3. When you're at the bar and fully in frame: beep, recording starts, "Ready. 3, 2, 1, lift."
    After 15 s at the bar it starts anyway, so a lift is never blocked.
 4. It stops by itself 4 s after you leave the picture (or at 3 minutes): low beep, "Saved".
+
+## v0.8
+- Film myself finds the bar by itself: the plate detector (34 MB, int8 head) runs on the phone every 1.5 s during
+  set-up; the biggest plate low in the picture is the near one, a smaller plate level with it the far one.
+  If the far plate is hidden behind the near one the camera is taken as side-on. Tapping a plate still overrides.
+- Body tracker gets a canvas copy of each frame (long side 640): some phones gave it black frames ("no lifter").
+  The tracker's checks per second show under the camera.
+- Countdown in whole seconds: "Ready", then 3, 2, 1, LIFT one second apart, each with a beep and big on screen.
+- Level check: forward/back tilt up to 12°, sideways roll up to 5°.

@@ -51,6 +51,25 @@ function mapper(video) {
   return p => ({ x: (p.x * vw * k - ox) / ew, y: (p.y * vh * k - oy) / eh, v: p.visibility ?? 1, z: p.z });
 }
 
+// The tracker gets a plain RGB copy of the frame drawn on a canvas (long side 640): some phones' camera
+// streams reach the tracker's own frame reader black or garbled, which looks like "no lifter".
+const fc = document.createElement('canvas');
+export function frameOf(video) {
+  const k = 640 / Math.max(video.videoWidth, video.videoHeight), w = Math.round(video.videoWidth * k), h = Math.round(video.videoHeight * k);
+  if (fc.width !== w || fc.height !== h) { fc.width = w; fc.height = h }
+  fc.getContext('2d').drawImage(video, 0, 0, w, h);
+  return fc;
+}
+export const stats = { n: 0, found: 0, t0: 0, fps: 0, err: '' };
+export function detect(video, ts) {
+  if (!stats.t0) stats.t0 = performance.now();
+  let res;
+  try { res = pose.detectForVideo(frameOf(video), ts) } catch (e) { stats.err = String(e).slice(0, 80); return null }
+  stats.n++; const L = res.landmarks && res.landmarks[0]; if (L) stats.found++;
+  const dt = (performance.now() - stats.t0) / 1000; if (dt > 2) { stats.fps = Math.round(stats.n / dt); stats.n = 0; stats.found = 0; stats.t0 = performance.now() }
+  return L || null;
+}
+
 const med = a => { const b = [...a].sort((x, y) => x - y); return b[b.length >> 1] };
 
 function assess(L, angleWanted) {
@@ -114,7 +133,7 @@ function draw(ctx, W, H, L, ok) {
 
 function render(checks, tiltOk) {
   const rows = checks.map(c => `<div class="${c.ok ? 'ok' : 'no'}">${c.ok ? '✓' : '•'} ${c.msg}</div>`);
-  $('tip').innerHTML = rows.join('');
+  $('tip').innerHTML = rows.join('') + `<div style="opacity:.55;font-size:12px;font-weight:400">body tracker: ${stats.fps}/s${stats.err ? ' · ' + stats.err : ''}</div>`;
 }
 
 function loop() {
@@ -125,12 +144,11 @@ function loop() {
     const W = Math.round(canvas.clientWidth * devicePixelRatio), H = Math.round(canvas.clientHeight * devicePixelRatio);
     if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H }
     const ctx = canvas.getContext('2d');
-    const res = pose.detectForVideo(video, performance.now());
-    const raw = res.landmarks && res.landmarks[0];
+    const raw = detect(video, performance.now());
     if (!raw && ++lost < 8) { /* brief dropout: keep the last state */ }
     else if (!raw) {
       draw(ctx, W, H, null); hist = []; greenSince = 0; filt = null; votes = {};
-      $('tip').innerHTML = '<div class="no">• No lifter found yet: stand in the box, side-on to the phone</div>';
+      $('tip').innerHTML = `<div class="no">• No lifter found yet: stand in the box, side-on to the phone</div><div style="opacity:.55;font-size:12px;font-weight:400">body tracker: ${stats.fps}/s${stats.err ? ' · ' + stats.err : ''}</div>`;
       window.llFraming = { ok: false, checks: [] };
     } else {
       lost = 0;
