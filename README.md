@@ -20,3 +20,14 @@ The guided camera runs a small body tracker on the phone (MediaPipe Pose Landmar
 - phone level (tilt sensor)
 
 When every check stays green for 1.5 s the countdown can start by itself. The angle and the check results go into the details file under `framing`. Plates are not detected live; the full analysis does that.
+
+## Filming yourself (v0.7)
+For lifters on their own; the screen faces away during the lift, so everything is spoken.
+1. Load the bar, prop the phone up, tap the near plate, then the far plate (or Skip if it's hidden behind).
+   The plates (known size) give the distance, whether a lifter of the profile height fits with the bar
+   overhead, and the camera angle (the bar rebuilt in 3D from the two plates, against the line of sight).
+2. Tap Start and walk to the bar. The body tracker watches for you; a problem that lasts 2 s is spoken
+   ("your feet are out of the picture…").
+3. When you're at the bar and fully in frame: beep, recording starts, "Ready. 3, 2, 1, lift."
+   After 15 s at the bar it starts anyway, so a lift is never blocked.
+4. It stops by itself 4 s after you leave the picture (or at 3 minutes): low beep, "Saved".

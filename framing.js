@@ -32,7 +32,7 @@ function steady(checks) {
 let lost = 0;
 let pose = null, loading = null, running = false, last = -1, greenSince = 0, autoFired = false, hist = [];
 
-async function load() {
+export async function load() {
   if (pose) return pose;
   if (!loading) loading = (async () => {
     const files = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');

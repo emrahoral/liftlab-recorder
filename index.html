@@ -55,6 +55,11 @@ ol.guide{padding-left:20px;margin:6px 0}ol.guide li{margin:6px 0}
 #skel{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #tip .ok{color:#3fb950}#tip .no{color:#f0b429}
 #rec{position:absolute;top:10px;right:10px;left:auto;background:var(--red);display:none}
+#scam{position:relative;background:#000;border-radius:14px;overflow:hidden;aspect-ratio:9/16;max-height:72vh;margin:0 auto}
+#scam.land{aspect-ratio:16/9}
+#scam video{width:100%;height:100%;object-fit:contain;display:block}
+#sovl{position:absolute;inset:0;width:100%;height:100%}
+#sTip{line-height:1.4;font-size:14px}
 #count{position:absolute;inset:0;display:grid;place-items:center;font:700 120px "Barlow Condensed";color:#fff;text-shadow:0 4px 30px #000}
 </style>
 
@@ -102,9 +107,10 @@ ol.guide{padding-left:20px;margin:6px 0}ol.guide li{margin:6px 0}
 <li><b>3–5 m away</b>, at hip height, on a tripod or a box. Not handheld.</li>
 <li>The <b>whole body and both plates</b> must stay in frame, with room above for the bar overhead.</li>
 <li>Good light, no bright window behind the lifter.</li>
-<li>Start recording before the lifter sets up, stop after the bar is dropped.</li>
+<li><b>Filming yourself:</b> the phone beeps and talks to you, says "Ready. 3, 2, 1, lift" when you are in frame, and stops by itself when you walk away.</li>
 </ol>
-<button id="bLive">Open guided camera</button>
+<button id="bSolo">Film myself</button>
+<button class="alt" id="bLive">Someone is filming me (guided camera)</button>
 <button class="alt" id="bNative">Use the phone's camera app instead</button>
 <input id="fNativeVid" type="file" accept="video/*" capture="environment" class="hidden">
 <button class="alt" id="bPick">Choose a video already recorded</button>
@@ -130,6 +136,22 @@ ol.guide{padding-left:20px;margin:6px 0}ol.guide li{margin:6px 0}
 <button id="bRec">Start recording (3 s countdown)</button>
 <button class="alt" id="bCamBack">Cancel</button>
 <p class="hint" id="camInfo"></p>
+</section>
+
+<section id="pSolo" class="hidden">
+<div id="scam"><video id="slive" playsinline muted autoplay></video><canvas id="sovl"></canvas>
+<div class="badge" id="sTilt" style="top:10px;right:auto;font-size:13px;padding:5px 8px">Checking the phone is level…</div>
+<div class="badge" id="sRec" style="top:10px;right:10px;left:auto;background:var(--red);display:none">● REC 0:00</div>
+<div class="badge" id="sTip" style="bottom:10px">Load the bar, then tap the centre of the plate nearest the phone.</div></div>
+<div id="plateAdj" class="hidden">
+<label for="fPW">Circle width</label><input id="fPW" type="range" min="50" max="150" value="100">
+<label for="fPH">Circle height</label><input id="fPH" type="range" min="50" max="150" value="100">
+</div>
+<button class="alt" id="bSkipFar" style="display:none">Skip: the far plate is hidden</button>
+<button id="bSoloGo" disabled>Start, then walk to the bar</button>
+<button class="alt" id="bSoloNow" style="display:none">Start recording now</button>
+<button class="alt" id="bSoloBack">Cancel</button>
+<p class="hint" id="sInfo">Turn the sound up: the phone will beep and speak to you, since you won't see the screen from the bar.</p>
 </section>
 
 <section id="pReview" class="hidden">
@@ -165,8 +187,8 @@ ol.guide{padding-left:20px;margin:6px 0}ol.guide li{margin:6px 0}
 <script>
 {
 const $=id=>document.getElementById(id);
-const pages=['pProfile','pSetup','pGuide','pCam','pReview','pDone'];
-const stepOf={pProfile:0,pSetup:1,pGuide:2,pCam:3,pReview:4,pDone:4};
+const pages=['pProfile','pSetup','pGuide','pCam','pSolo','pReview','pDone'];
+const stepOf={pProfile:0,pSetup:1,pGuide:2,pCam:3,pSolo:3,pReview:4,pDone:4};
 const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 let profile=store.get('ll_profile',null), setup=store.get('ll_setup',{}), clip=null, stream=null, rec=null, chunks=[], tiltDeg=null, recStart=0, recTimer=null, source='';
 
@@ -271,13 +293,15 @@ $('bCamBack').onclick=()=>{ if(rec&&rec.state==='recording'){rec.onstop=null;rec
 // review + save
 function stamp(){ const d=new Date(),p=n=>String(n).padStart(2,'0'); return `${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}` }
 function slug(s){ return s.normalize('NFKD').replace(/[^\w]+/g,'-').replace(/^-|-$/g,'').toLowerCase().slice(0,24)||'lifter' }
+window.llFinish=(b,type,src)=>{ source=src; review(b,type) };
+window.llShow=id=>show(id);
 function review(blob,type){
   const ext=type.includes('webm')?'webm':(type.includes('quicktime')?'mov':'mp4');
   const base=`${stamp()}_${slug(profile.name)}_${setup.lift}${setup.weight?'_'+setup.weight+setup.unit:''}`;
   const meta={schema:'liftlab-recording/1',file:`${base}.${ext}`,recorded_at:new Date().toISOString(),timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,
     lifter:{id:profile.id,name:profile.name,height_cm:profile.height_cm,bodyweight_kg:profile.bodyweight_kg},consent:profile.consent,
     lift:setup.lift,lift_label:setup.liftLabel,complex:setup.complex||null,weight:setup.weight,unit:setup.unit,plate_diameter_cm:setup.plate_cm,camera_angle:setup.angle,note:setup.note||null,
-    source,camera_tilt_deg:source==='guided camera'&&tiltDeg!=null?Math.round(tiltDeg):null,framing:source==='guided camera'?(window.llFraming||null):null,device:navigator.userAgent,app_version:'0.6'};
+    source,camera_tilt_deg:source==='guided camera'&&tiltDeg!=null?Math.round(tiltDeg):null,framing:['guided camera','solo camera'].includes(source)?(window.llFraming||null):null,device:navigator.userAgent,app_version:'0.7'};
   clip={blob,type,base,ext,meta};
   $('playback').src=URL.createObjectURL(blob);
   $('revInfo').textContent=`${(blob.size/1e6).toFixed(1)} MB · ${setup.liftLabel}${setup.weight?` · ${setup.weight} ${setup.unit}`:' · no weight entered'}`;
@@ -368,5 +392,6 @@ if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(
 }
 </script>
 <script type="module" src="framing.js"></script>
+<script type="module" src="solo.js"></script>
 </body>
 </html>
